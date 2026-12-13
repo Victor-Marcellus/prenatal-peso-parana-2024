@@ -1,0 +1,108 @@
+---
+title: "Pré-natal e peso ao nascer no Paraná, 2024"
+author: "Víctor Marcellus | Análise de dados, graduando em Estatística"
+date: today
+date-format: "DD/MM/YYYY"
+lang: pt-BR
+format:
+  html:
+    embed-resources: true
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+# Pacotes e base
+library(dplyr)
+library(ggplot2)
+library(knitr)
+
+final <- readRDS("sinasc_final.rds")
+
+# Nascimentos únicos e a termo (37 a 41 semanas)
+termo <- subset(final, gravidez == "única" & gestacao == "37 a 41 semanas")
+termo$consultas <- relevel(termo$consultas, ref = "7 ou mais vezes")
+
+# Função para escrever números no padrão brasileiro
+br <- function(x, casas = 0) {
+  formatC(x, format = "f", digits = casas, big.mark = ".", decimal.mark = ",")
+}
+```
+
+## Principais resultados
+
+Entre nascimentos únicos e a termo (37 a 41 semanas), o baixo peso (menos de 2.500 g) ocorreu em **`r br(100 * mean(termo$baixo_peso[termo$consultas == "7 ou mais vezes"] == "Sim"), 1)`%** dos casos com 7 ou mais consultas e em **`r br(100 * mean(termo$baixo_peso[termo$consultas == "Nenhuma"] == "Sim"), 1)`%** dos casos sem pré-natal.
+
+Ajustando por idade e escolaridade da mãe, a chance de baixo peso sem pré-natal foi cerca de **2,4 vezes** a do grupo com 7 ou mais consultas.
+
+## Dados e método
+
+Foram usados dados públicos do Sistema de Informações sobre Nascidos Vivos (SINASC/DATASUS), com 131.027 registros do Paraná em 2024. Foram mantidas idades maternas de 10 a 55 anos, pesos de 300 a 6.500 g e linhas completas, restando **`r br(nrow(final))`** registros, dos quais **`r br(nrow(termo))`** eram únicos e a termo.
+
+Foram usados análise descritiva, teste qui-quadrado e regressão logística.
+
+## Perfil dos nascimentos
+
+```{r}
+perfil <- final %>%
+  count(consultas, name = "n") %>%
+  mutate(pct = br(100 * n / sum(n), 1), n = br(n))
+
+kable(perfil, col.names = c("Consultas de pré-natal", "Nascimentos", "%"),
+      align = "lrr")
+```
+
+## Baixo peso por consultas (todos os nascimentos)
+
+```{r}
+#| fig-width: 8
+#| fig-height: 5
+resumo <- final %>%
+  group_by(consultas) %>%
+  summarise(pct = 100 * mean(baixo_peso == "Sim"))
+
+ggplot(resumo, aes(x = consultas, y = pct)) +
+  geom_col(fill = "steelblue") +
+  geom_text(aes(label = paste0(br(pct, 1), "%")), vjust = -0.5) +
+  scale_y_continuous(limits = c(0, max(resumo$pct) * 1.12)) +
+  labs(x = "Consultas de pré-natal", y = "% com baixo peso") +
+  theme_minimal(base_size = 13)
+```
+
+```{r}
+teste <- chisq.test(table(final$consultas, final$baixo_peso))
+v <- sqrt(unname(teste$statistic) / nrow(final))
+```
+
+Há associação entre o número de consultas e o baixo peso (teste qui-quadrado, p < 0,001), mas de intensidade fraca (V de Cramér = `r br(v, 2)`).
+
+## Comparação ajustada (únicos e a termo)
+
+```{r}
+modelo <- glm(baixo_peso ~ consultas + idade + I(idade^2) + escolaridade,
+              data = termo, family = binomial)
+
+or <- exp(cbind(coef(modelo), confint.default(modelo)))
+ordem <- c("4 a 6 vezes", "1 a 3 vezes", "Nenhuma")
+or <- or[paste0("consultas", ordem), ]
+
+pct <- function(g) br(100 * mean(termo$baixo_peso[termo$consultas == g] == "Sim"), 2)
+
+tabela <- data.frame(
+  grupo = c("7 ou mais vezes", ordem),
+  pct = sapply(c("7 ou mais vezes", ordem), pct),
+  or = c("referência",
+         paste0(br(or[, 1], 2), " (", br(or[, 2], 2), " a ", br(or[, 3], 2), ")"))
+)
+
+kable(tabela, row.names = FALSE,
+      col.names = c("Consultas", "% de baixo peso",
+                    "Razão de chances ajustada (IC 95%)"),
+      align = "lrr")
+```
+
+## Limitações
+
+O estudo é observacional e não permite afirmar causa. Fatores como tabagismo, renda e doenças maternas não foram considerados. A restrição a nascimentos a termo reduz a influência da prematuridade, mas os resultados valem apenas para esse grupo.
